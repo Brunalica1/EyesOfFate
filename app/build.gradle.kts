@@ -1,0 +1,13 @@
+plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+android {
+    namespace = "com.eof"
+    compileSdk = 34
+    defaultConfig {
+        applicationId = "com.eof"; minSdk = 24; targetSdk = 34; versionCode = 1; versionName = "1.0"
+        buildConfigField("String", "URL", "\"${System.getenv("SUPABASE_URL") ?: ""}\"")
+        buildConfigField("String", "KEY", "\"${System.getenv("SUPABASE_KEY") ?: ""}\"")
+    }
+    buildFeatures { buildConfig = true }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget = "17" }
+}
