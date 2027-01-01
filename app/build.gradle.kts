@@ -3,7 +3,7 @@ android {
     namespace = "com.eof"
     compileSdk = 34
     defaultConfig {
-        applicationId = "com.eof"; minSdk = 24; targetSdk = 34; versionCode = 1; versionName = "1.0"
+        applicationId = "com.glimzo.app"; minSdk = 24; targetSdk = 34; versionCode = 1; versionName = "1.0"
         buildConfigField("String", "URL", "\"${System.getenv("SUPABASE_URL") ?: ""}\"")
         buildConfigField("String", "KEY", "\"${System.getenv("SUPABASE_KEY") ?: ""}\"")
     }

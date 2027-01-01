@@ -1,10 +1,13 @@
 package com.eof
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.*
+import android.graphics.*
+import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.widget.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -12,121 +15,222 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
 
+/** Okvir s pikslastimi vogali. */
+class PixelBox(private val fill: Int, private val edge: Int) : Drawable() {
+    private val p = Paint()
+    override fun draw(c: Canvas) {
+        val b = RectF(bounds); val s = 8f
+        fun cross(i: Float, color: Int) { p.color = color
+            c.drawRect(b.left + i + s, b.top + i, b.right - i - s, b.bottom - i, p)
+            c.drawRect(b.left + i, b.top + i + s, b.right - i, b.bottom - i - s, p) }
+        cross(0f, edge); cross(s, fill)
+    }
+    override fun setAlpha(a: Int) {}
+    override fun setColorFilter(f: ColorFilter?) {}
+    @Deprecated("") override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
+
 class MainActivity : Activity() {
     private lateinit var view: EyeView
+    private lateinit var root: FrameLayout
+    private lateinit var body: LinearLayout
+    private lateinit var scroll: ScrollView
+    private lateinit var bar: LinearLayout
     private lateinit var coins: TextView
-    private val prefs by lazy { getSharedPreferences("eof", MODE_PRIVATE) }
-    private val code get() = prefs.getString("code", "")!!
+    private val prefs by lazy { getSharedPreferences("glimzo", MODE_PRIVATE) }
+    private val font by lazy { Typeface.createFromAsset(assets, "font.ttf") }
+    private var code = ""
+    private var hash = ""
+    private var rec = ""
+    private var equipped = 0L
     private var items = listOf<Eye>()
+    private var rar = -1
+    private var col = -1
+    private var max = 0L
+    private val colors = listOf("Rdeča","Rumena","Zelena","Turkizna","Modra","Vijolična")
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        code = prefs.getString("code", "")!!
         view = EyeView(this)
-        coins = TextView(this).apply { textSize = 20f; setPadding(40, 80, 40, 0); setTextColor(-1) }
-        val bar = LinearLayout(this).apply { visibility = LinearLayout.GONE }
-        fun button(to: LinearLayout, name: String, f: () -> Unit) = to.addView(
-            Button(this).apply { text = name; isAllCaps = false; setOnClickListener { f() } },
-            LinearLayout.LayoutParams(0, -2, 1f))
-        button(bar, "Ceste") { chests() }
-        button(bar, "Oči") { inventory() }
-        button(bar, "Market") { search() }
-        button(bar, "Nastavitve") { settings() }
-        val root = FrameLayout(this)
-        root.addView(view); root.addView(coins)
-        root.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        view.setOnClickListener {
-            bar.visibility = if (bar.visibility == LinearLayout.GONE) LinearLayout.VISIBLE else LinearLayout.GONE
+        coins = label("", 12).apply { setPadding(40, 90, 40, 0) }
+        body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 80, 32, 60) }
+        scroll = ScrollView(this).apply { setBackgroundColor(0xF2080812.toInt()); addView(body); visibility = View.GONE }
+        bar = LinearLayout(this).apply { setPadding(8, 0, 8, 24) }
+        listOf("Ceste" to ::chests, "Oči" to ::library, "Avkcija" to ::auction, "Opcije" to ::settings).forEach { (n, f) ->
+            bar.addView(button(n) { f() }, LinearLayout.LayoutParams(0, 150, 1f).apply { setMargins(6, 0, 6, 0) })
         }
+        root = FrameLayout(this)
+        root.addView(view); root.addView(coins)
+        root.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)); root.addView(scroll)
         setContentView(root)
     }
 
-    override fun onResume() {
-        super.onResume()
-        if (code.isEmpty()) rpc("register") { prefs.edit().putString("code", JSONObject(it).getString("code")).apply(); refresh() }
-        else refresh()
+    override fun onResume() { super.onResume(); if (code.isEmpty()) login() else refresh() }
+    @Deprecated("") override fun onBackPressed() { if (scroll.visibility == View.VISIBLE && code.isNotEmpty()) close() else finish() }
+
+    private fun label(s: String, size: Int, color: Int = Color.WHITE) = TextView(this).apply {
+        text = s; typeface = font; textSize = size.toFloat(); setTextColor(color); setLineSpacing(10f, 1f) }
+
+    private fun button(s: String, edge: Int = 0xFF7B4DFF.toInt(), f: () -> Unit) = label(s, 9).apply {
+        gravity = Gravity.CENTER; background = PixelBox(0xFF17172B.toInt(), edge); setPadding(20, 36, 20, 36)
+        setOnClickListener { animate().scaleX(.92f).scaleY(.92f).setDuration(70).withEndAction {
+            animate().scaleX(1f).scaleY(1f).setDuration(90).start(); f() }.start() }
+    }
+
+    private fun add(v: View, h: Int = -2) {
+        body.addView(v, LinearLayout.LayoutParams(-1, h).apply { setMargins(0, 10, 0, 10) })
+        v.alpha = 0f; v.translationX = 300f
+        v.animate().alpha(1f).translationX(0f).setStartDelay(minOf(body.childCount, 10) * 35L).setDuration(220).start()
+    }
+
+    private fun screen(title: String, closable: Boolean = true) {
+        body.removeAllViews(); scroll.scrollTo(0, 0); scroll.visibility = View.VISIBLE
+        add(label(title, 18, 0xFFFFD23F.toInt()))
+        if (closable) add(button("< Nazaj", 0xFF555577.toInt()) { close() })
+    }
+    private fun close() { scroll.visibility = View.GONE }
+
+    private fun field(hint: String, type: Int = InputType.TYPE_CLASS_TEXT) = EditText(this).apply {
+        this.hint = hint; inputType = type; typeface = font; textSize = 10f; setTextColor(Color.WHITE)
+        setHintTextColor(0xFF8888AA.toInt()); background = PixelBox(0xFF101020.toInt(), 0xFF555577.toInt()); setPadding(32, 40, 32, 40)
+    }
+
+    private fun login(mode: Int = 1) {
+        screen("GLIMZO", false)
+        add(EyeView(this, Eye(color = 1, rarity = 2)), 260)
+        val name = field("Uporabniško ime")
+        val rc = field("Koda za pozabljeno geslo")
+        val pass = field(if (mode == 2) "Novo geslo" else "Geslo", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        add(name); if (mode == 2) add(rc); add(pass)
+        add(button(listOf("Registracija", "Prijava", "Spremeni geslo")[mode]) {
+            rpc("auth", "p_mode" to mode, "p_name" to name.text.toString(), "p_pass" to pass.text.toString(), "p_rec" to rc.text.toString()) {
+                val o = JSONObject(it)
+                if (o.has("error")) toast(o.getString("error")) else {
+                    code = o.getString("code"); hash = ""; prefs.edit().putString("code", code).apply(); close(); refresh() }
+            }
+        })
+        if (mode != 1) add(button("Imam račun") { login(1) })
+        if (mode != 0) add(button("Nov račun") { login(0) })
+        if (mode != 2) add(button("Pozabljeno geslo") { login(2) })
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
-    private fun rpc(fn: String, vararg args: Pair<String, Any?>, done: (String) -> Unit) {
-        val body = JSONObject()
-        if (fn != "register") body.put("p_code", code)
-        args.forEach { body.put(it.first, it.second ?: JSONObject.NULL) }
+    private fun rpc(fn: String, vararg args: Pair<String, Any>, done: (String) -> Unit) {
+        val json = JSONObject()
+        if (fn != "auth") json.put("p_code", code)
+        args.forEach { json.put(it.first, it.second) }
         thread {
             try {
                 val c = URL("${BuildConfig.URL}/rest/v1/rpc/$fn").openConnection() as HttpURLConnection
                 c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 10000; c.readTimeout = 10000
-                c.setRequestProperty("apikey", BuildConfig.KEY)
-                c.setRequestProperty("Content-Type", "application/json")
-                c.outputStream.use { it.write(body.toString().toByteArray()) }
+                c.setRequestProperty("apikey", BuildConfig.KEY); c.setRequestProperty("Content-Type", "application/json")
+                c.outputStream.use { it.write(json.toString().toByteArray()) }
                 val ok = c.responseCode < 300
                 val text = (if (ok) c.inputStream else c.errorStream).bufferedReader().readText()
-                runOnUiThread { if (ok) done(text) else toast(JSONObject(text).optString("message", text)) }
-            } catch (e: Exception) { runOnUiThread { toast("Ni povezave: ${e.message}") } }
-        }
-    }
-
-    private fun eye(o: JSONObject) = Eye(o.getLong("id"), o.getInt("rarity"), o.getInt("color"),
-        o.getInt("shape"), o.getInt("pattern"), o.getInt("anim"), o.optLong("price", 0))
-
-    private fun list(a: JSONArray) = (0 until a.length()).map { eye(a.getJSONObject(it)) }
-
-    private fun refresh() = rpc("state") {
-        val o = JSONObject(it)
-        coins.text = "${o.getLong("coins")} kovancev"
-        items = list(o.getJSONArray("items"))
-        items.find { e -> e.id == o.optLong("equipped") }?.let { e -> view.eye = e }
-    }
-
-    private fun menu(title: String, names: List<String>, pick: (Int) -> Unit) {
-        AlertDialog.Builder(this).setTitle(title)
-            .setItems(names.toTypedArray()) { _, i -> pick(i) }.setNegativeButton("Zapri", null).show()
-    }
-
-    private fun chests() = menu("Ceste", listOf("Common: 1.000 (vzorec 0,1 %)",
-        "Solidna: 25.000 (vzorec 0,1 %)", "Epic: 100.000 (vzorec 1 %)")) { tier ->
-        rpc("open_chest", "p_tier" to tier) { view.openChest(eye(JSONObject(it))); refresh() }
-    }
-
-    private fun inventory() = menu("Tvoje oči", items.map {
-        it.title() + if (it.price > 0) " (na prodaji: ${it.price})" else "" }) { i ->
-        val e = items[i]
-        menu(e.title(), listOf("Opremi", "Daj na market", "Umakni z marketa")) { a ->
-            when (a) {
-                0 -> rpc("equip", "p_item" to e.id) { refresh() }
-                1 -> ask("Cena v kovancih") { s -> s.toLongOrNull()?.let { rpc("sell", "p_item" to e.id, "p_price" to it) { refresh() } } }
-                else -> rpc("sell", "p_item" to e.id, "p_price" to null) { refresh() }
-            }
-        }
-    }
-
-    private fun search() = ask("Išči: redkost ali številka barve/vzorca (prazno = vse)") { q ->
-        rpc("market", "p_q" to q) {
-            val found = list(JSONArray(it))
-            if (found.isEmpty()) toast("Ni zadetkov. Poskusi drugo iskanje.")
-            else menu("Market", found.map { e -> "${e.price}: ${e.title()}" }) { i ->
-                menu("Kupim za ${found[i].price}?", listOf("Kupi")) { _ ->
-                    rpc("buy", "p_item" to found[i].id, "p_price" to found[i].price) { toast("Kupljeno"); refresh() }
+                runOnUiThread {
+                    if (ok) done(text) else {
+                        val m = JSONObject(text).optString("message", text); toast(m)
+                        if (m == "Prijavi se znova") { code = ""; login() }
+                    }
                 }
+            } catch (e: Exception) { runOnUiThread { toast("Ni povezave") } }
+        }
+    }
+
+    private fun eye(x: JSONArray): Eye {
+        var n = x.getLong(1)
+        fun take(m: Int): Int { val v = (n % m).toInt(); n /= m; return v }
+        val r = take(8); val c = take(1000); val s = take(3); val p = take(501) - 1
+        return Eye(x.getLong(0), r, c, s, p, n.toInt(), x.getLong(2), x.getLong(3), x.getInt(4) == 1)
+    }
+    private fun list(a: JSONArray) = (0 until a.length()).map { eye(a.getJSONArray(it)) }
+
+    private fun refresh(then: () -> Unit = {}) = rpc("state", "p_h" to hash) {
+        val o = JSONObject(it)
+        coins.text = "◆ ${o.getLong("c")}"; rec = o.getString("r"); hash = o.getString("h"); equipped = o.optLong("e")
+        if (!o.isNull("i")) items = list(o.getJSONArray("i"))
+        items.find { e -> e.id == equipped }?.let { e -> view.eye = e }
+        then()
+    }
+
+    private fun card(e: Eye, f: () -> Unit) {
+        val row = LinearLayout(this).apply { background = PixelBox(0xFF12121F.toInt(), RCOL[e.rarity]); setPadding(24, 24, 24, 24)
+            gravity = Gravity.CENTER_VERTICAL; setOnClickListener { f() } }
+        row.addView(EyeView(this, e), LinearLayout.LayoutParams(150, 150))
+        val left = e.ends - System.currentTimeMillis() / 1000
+        val info = "${RARITY[e.rarity]} #${e.color + 1}" + (if (e.id == equipped) "\nOPREMLJENO" else "") +
+            (if (e.ends > 0) "\n◆ ${e.price}\n${maxOf(0, left / 3600)}h ${maxOf(0, left / 60 % 60)}min" else "") +
+            (if (e.top && e.ends > 0) "\nVODIŠ" else "")
+        row.addView(label(info, 9).apply { setPadding(28, 0, 0, 0) })
+        add(row)
+    }
+
+    private fun chests() {
+        screen("CESTE")
+        listOf("Common\n◆ 1000", "Solidna\n◆ 25000", "Epic\n◆ 100000").forEachIndexed { i, n ->
+            add(button(n, RCOL[i * 2 + 1]) { rpc("open_chest", "p_tier" to i) { close(); view.openChest(eye(JSONArray(it))); refresh() } })
+        }
+    }
+
+    private fun library() {
+        screen("ZBIRKA ${items.size}")
+        items.take(100).forEach { e -> card(e) { detail(e) } }
+        if (items.isEmpty()) add(label("Odpri prvo cesto", 10))
+    }
+
+    private fun detail(e: Eye) {
+        screen(RARITY[e.rarity])
+        add(EyeView(this, e), 400)
+        if (e.ends > 0) { add(label("Na avkciji", 10)); return }
+        add(button("Opremi") { rpc("equip", "p_item" to e.id) { refresh { close() } } })
+        val price = field("Začetna cena", InputType.TYPE_CLASS_NUMBER)
+        val time = label("Trajanje: 1 h", 10)
+        var hours = 1
+        val slider = SeekBar(this).apply { this.max = 24
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, v: Int, u: Boolean) { hours = v + 1; time.text = "Trajanje: $hours h" }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            }) }
+        add(price); add(time); add(slider)
+        add(button("Daj na avkcijo", 0xFFFFAA00.toInt()) {
+            rpc("sell", "p_item" to e.id, "p_price" to (price.text.toString().toLongOrNull() ?: 0L), "p_hours" to hours) { refresh { library() } }
+        })
+    }
+
+    private fun auction() {
+        screen("AVKCIJA")
+        add(button("Redkost: ${if (rar < 0) "vse" else RARITY[rar]}") { rar = if (rar == 7) -1 else rar + 1; auction() })
+        add(button("Barva: ${if (col < 0) "vse" else colors[col]}") { col = if (col == 5) -1 else col + 1; auction() })
+        val price = field("Najvišja cena", InputType.TYPE_CLASS_NUMBER).apply { if (max > 0) setText("$max") }
+        add(price)
+        add(button("IŠČI", 0xFFFFAA00.toInt()) {
+            max = price.text.toString().toLongOrNull() ?: 0L
+            rpc("market", "p_rar" to rar, "p_col" to col, "p_max" to max) {
+                val found = list(JSONArray(it))
+                screen("PONUDBE ${found.size}"); add(button("Filtri") { auction() })
+                found.forEach { e -> card(e) { offer(e) } }
             }
-        }
+        })
     }
 
-    private fun ask(title: String, done: (String) -> Unit) {
-        val input = EditText(this)
-        AlertDialog.Builder(this).setTitle(title).setView(input)
-            .setPositiveButton("Potrdi") { _, _ -> done(input.text.toString().trim()) }.show()
+    private fun offer(e: Eye) {
+        screen("PONUDBA"); add(EyeView(this, e), 400); card(e) {}
+        val amount = field("Tvoja ponudba", InputType.TYPE_CLASS_NUMBER)
+        add(amount)
+        add(button("LICITIRAJ", 0xFFFFAA00.toInt()) {
+            rpc("bid", "p_item" to e.id, "p_amount" to (amount.text.toString().toLongOrNull() ?: 0L)) { toast("Vodiš!"); refresh { auction() } }
+        })
     }
 
-    private fun settings() = menu("Nastavitve", listOf("Pokaži in kopiraj mojo kodo", "Prijava z drugo kodo")) {
-        if (it == 0) {
-            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("koda", code))
-            AlertDialog.Builder(this).setTitle("Tvoja koda").setMessage("$code\n\nNe deli je z nikomer.").show()
-        } else ask("Vpiši kodo") { new ->
-            val old = code
-            prefs.edit().putString("code", new.uppercase()).commit()
-            // Če koda ne obstaja, ostane prejšnja
-            rpc("exists_code") { r -> if (r == "true") refresh() else { prefs.edit().putString("code", old).apply(); toast("Ta koda ne obstaja") } }
-        }
+    private fun settings() {
+        screen("OPCIJE")
+        add(label("Koda za pozabljeno geslo:\n\n$rec", 10))
+        add(button("Kopiraj kodo") {
+            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("koda", rec)); toast("Kopirano") })
+        add(button("Odjava", 0xFFFF3355.toInt()) { code = ""; hash = ""; items = listOf(); prefs.edit().clear().apply(); coins.text = ""; view.eye = Eye(); login() })
+        add(label("Pisava: Press Start 2P (OFL)", 7, 0xFF8888AA.toInt()))
     }
 }
