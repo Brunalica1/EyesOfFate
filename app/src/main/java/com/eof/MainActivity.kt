@@ -5,6 +5,11 @@ import android.content.*
 import android.graphics.*
 import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.view.MotionEvent
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -30,7 +35,39 @@ class PixelBox(private val fill: Int, private val edge: Int) : Drawable() {
     @Deprecated("") override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
-class MainActivity : Activity() {
+class MainActivity : Activity(), SensorEventListener {
+    private val themes = listOf(0xFF7B4DFF, 0xFFFF3355, 0xFF00BBDD, 0xFF00C060, 0xFFFF8800, 0xFFFF44CC, 0xFFDDDDDD).map { it.toInt() }
+    private val themeNames = listOf("Vijolična", "Rdeča", "Turkizna", "Zelena", "Oranžna", "Roza", "Bela")
+    private val accent get() = themes[prefs.getInt("ui", 0)]
+    private val idleNames = listOf("Skrij vse", "Pusti denar", "Vedno vidno")
+    private val hide = Runnable { fade(false) }
+    private val sensors by lazy { getSystemService(SENSOR_SERVICE) as SensorManager }
+
+    private fun fade(show: Boolean) {
+        val mode = prefs.getInt("idle", 0)
+        if (!show && (mode == 2 || code.isEmpty() || currentFocus is EditText)) return
+        val a = if (show) 1f else 0f
+        bar.animate().alpha(a).setDuration(400)
+        scroll.animate().alpha(a).setDuration(400)
+        coins.animate().alpha(if (show || mode == 1) 1f else 0f).setDuration(400)
+    }
+    private fun wake() { root.removeCallbacks(hide); fade(true); root.postDelayed(hide, 6000) }
+    override fun dispatchTouchEvent(m: MotionEvent): Boolean {
+        val hidden = bar.alpha < .5f
+        wake()
+        // prvi dotik samo prebudi vmesnik, razen na očeh
+        return if (hidden && scroll.visibility == View.VISIBLE) true else super.dispatchTouchEvent(m)
+    }
+    override fun onSensorChanged(s: SensorEvent) {
+        val (x, y, z) = s.values
+        @Suppress("DEPRECATION") val flip = if (windowManager.defaultDisplay.rotation == 3) -1 else 1
+        view.tiltX = flip * y / 5
+        view.tiltY = (flip * x - 6) / 6
+        if (x * x + y * y + z * z > 400) view.shake()
+    }
+    override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+    override fun onPause() { super.onPause(); sensors.unregisterListener(this); root.removeCallbacks(hide) }
+
     private lateinit var view: EyeView
     private lateinit var root: FrameLayout
     private lateinit var body: LinearLayout
@@ -54,8 +91,8 @@ class MainActivity : Activity() {
         code = prefs.getString("code", "")!!
         view = EyeView(this)
         coins = label("", 12).apply { setPadding(40, 90, 40, 0) }
-        body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 80, 32, 60) }
-        scroll = ScrollView(this).apply { setBackgroundColor(0xF2080812.toInt()); addView(body); visibility = View.GONE }
+        body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(220, 40, 220, 60) }
+        scroll = ScrollView(this).apply { setBackgroundColor(Color.BLACK); addView(body); visibility = View.GONE }
         bar = LinearLayout(this).apply { setPadding(8, 0, 8, 24) }
         listOf("Ceste" to ::chests, "Oči" to ::library, "Avkcija" to ::auction, "Opcije" to ::settings).forEach { (n, f) ->
             bar.addView(button(n) { f() }, LinearLayout.LayoutParams(0, 150, 1f).apply { setMargins(6, 0, 6, 0) })
@@ -66,13 +103,15 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    override fun onResume() { super.onResume(); if (code.isEmpty()) login() else refresh() }
+    override fun onResume() { super.onResume(); wake()
+        sensors.registerListener(this, sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), SensorManager.SENSOR_DELAY_GAME)
+        if (code.isEmpty()) login() else refresh() }
     @Deprecated("") override fun onBackPressed() { if (scroll.visibility == View.VISIBLE && code.isNotEmpty()) close() else finish() }
 
     private fun label(s: String, size: Int, color: Int = Color.WHITE) = TextView(this).apply {
         text = s; typeface = font; textSize = size.toFloat(); setTextColor(color); setLineSpacing(10f, 1f) }
 
-    private fun button(s: String, edge: Int = 0xFF7B4DFF.toInt(), f: () -> Unit) = label(s, 9).apply {
+    private fun button(s: String, edge: Int = accent, f: () -> Unit) = label(s, 9).apply {
         gravity = Gravity.CENTER; background = PixelBox(0xFF17172B.toInt(), edge); setPadding(20, 36, 20, 36)
         setOnClickListener { animate().scaleX(.92f).scaleY(.92f).setDuration(70).withEndAction {
             animate().scaleX(1f).scaleY(1f).setDuration(90).start(); f() }.start() }
@@ -86,13 +125,13 @@ class MainActivity : Activity() {
 
     private fun screen(title: String, closable: Boolean = true) {
         body.removeAllViews(); scroll.scrollTo(0, 0); scroll.visibility = View.VISIBLE
-        add(label(title, 18, 0xFFFFD23F.toInt()))
+        add(label(title, 18, accent))
         if (closable) add(button("< Nazaj", 0xFF555577.toInt()) { close() })
     }
     private fun close() { scroll.visibility = View.GONE }
 
     private fun field(hint: String, type: Int = InputType.TYPE_CLASS_TEXT) = EditText(this).apply {
-        this.hint = hint; inputType = type; typeface = font; textSize = 10f; setTextColor(Color.WHITE)
+        this.hint = hint; imeOptions = 0x10000000; inputType = type; typeface = font; textSize = 10f; setTextColor(Color.WHITE)
         setHintTextColor(0xFF8888AA.toInt()); background = PixelBox(0xFF101020.toInt(), 0xFF555577.toInt()); setPadding(32, 40, 32, 40)
     }
 
@@ -143,7 +182,7 @@ class MainActivity : Activity() {
         var n = x.getLong(1)
         fun take(m: Int): Int { val v = (n % m).toInt(); n /= m; return v }
         val r = take(8); val c = take(1000); val s = take(3); val p = take(501) - 1
-        return Eye(x.getLong(0), r, c, s, p, n.toInt(), x.getLong(2), x.getLong(3), x.getInt(4) == 1)
+        return Eye(x.getLong(0), r, c, s, p, n.toInt(), x.getLong(2), x.getLong(3), x.getInt(4) == 1, if (x.isNull(5)) "" else x.getString(5))
     }
     private fun list(a: JSONArray) = (0 until a.length()).map { eye(a.getJSONArray(it)) }
 
@@ -162,16 +201,24 @@ class MainActivity : Activity() {
         val left = e.ends - System.currentTimeMillis() / 1000
         val info = "${RARITY[e.rarity]} #${e.color + 1}" + (if (e.id == equipped) "\nOPREMLJENO" else "") +
             (if (e.ends > 0) "\n◆ ${e.price}\n${maxOf(0, left / 3600)}h ${maxOf(0, left / 60 % 60)}min" else "") +
-            (if (e.top && e.ends > 0) "\nVODIŠ" else "")
+            (if (e.ends > 0 && e.who.isNotEmpty()) "\nVodi: ${e.who}" else "")
         row.addView(label(info, 9).apply { setPadding(28, 0, 0, 0) })
         add(row)
     }
 
     private fun chests() {
         screen("CESTE")
+        val row = LinearLayout(this)
         listOf("Common\n◆ 1000", "Solidna\n◆ 25000", "Epic\n◆ 100000").forEachIndexed { i, n ->
-            add(button(n, RCOL[i * 2 + 1]) { rpc("open_chest", "p_tier" to i) { close(); view.openChest(eye(JSONArray(it))); refresh() } })
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val open = { rpc("open_chest", "p_tier" to i) { close(); view.openChest(eye(JSONArray(it)), i); refresh() } }
+            col.addView(object : View(this) {
+                override fun onDraw(c: Canvas) = drawChest(c, width / 2f, height * .52f, height * .36f, i, 0f)
+            }.apply { setOnClickListener { open() } }, LinearLayout.LayoutParams(-1, 220))
+            col.addView(button(n, RCOL[i * 2 + 1]) { open() })
+            row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(12, 0, 12, 0) })
         }
+        add(row)
     }
 
     private fun library() {
@@ -183,7 +230,7 @@ class MainActivity : Activity() {
     private fun detail(e: Eye) {
         screen(RARITY[e.rarity])
         add(EyeView(this, e), 400)
-        if (e.ends > 0) { add(label("Na avkciji", 10)); return }
+        if (e.ends > 0) { card(e) {}; return }
         add(button("Opremi") { rpc("equip", "p_item" to e.id) { refresh { close() } } })
         val price = field("Začetna cena", InputType.TYPE_CLASS_NUMBER)
         val time = label("Trajanje: 1 h", 10)
@@ -220,6 +267,8 @@ class MainActivity : Activity() {
         screen("PONUDBA"); add(EyeView(this, e), 400); card(e) {}
         val amount = field("Tvoja ponudba", InputType.TYPE_CLASS_NUMBER)
         add(amount)
+        if (e.top) add(button("Vzemi ponudbo nazaj", 0xFFFF3355.toInt()) {
+            rpc("retract", "p_item" to e.id) { toast("Umaknjeno"); refresh { auction() } } })
         add(button("LICITIRAJ", 0xFFFFAA00.toInt()) {
             rpc("bid", "p_item" to e.id, "p_amount" to (amount.text.toString().toLongOrNull() ?: 0L)) { toast("Vodiš!"); refresh { auction() } }
         })
@@ -227,10 +276,12 @@ class MainActivity : Activity() {
 
     private fun settings() {
         screen("OPCIJE")
+        add(button("Barva: ${themeNames[prefs.getInt("ui", 0)]}") { prefs.edit().putInt("ui", (prefs.getInt("ui", 0) + 1) % themes.size).apply(); recreate() })
+        add(button("Mirovanje: ${idleNames[prefs.getInt("idle", 0)]}") { prefs.edit().putInt("idle", (prefs.getInt("idle", 0) + 1) % 3).apply(); settings() })
         add(label("Koda za pozabljeno geslo:\n\n$rec", 10))
         add(button("Kopiraj kodo") {
             (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("koda", rec)); toast("Kopirano") })
-        add(button("Odjava", 0xFFFF3355.toInt()) { code = ""; hash = ""; items = listOf(); prefs.edit().clear().apply(); coins.text = ""; view.eye = Eye(); login() })
+        add(button("Odjava", 0xFFFF3355.toInt()) { code = ""; hash = ""; items = listOf(); prefs.edit().remove("code").apply(); coins.text = ""; view.eye = Eye(); login() })
         add(label("Pisava: Press Start 2P (OFL)", 7, 0xFF8888AA.toInt()))
     }
 }
