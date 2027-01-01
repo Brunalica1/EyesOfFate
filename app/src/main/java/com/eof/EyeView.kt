@@ -40,6 +40,18 @@ fun drawEye(c: Canvas, e: Eye, x: Float, y: Float, r: Float, dx: Float, dy: Floa
         c.drawPath(pupil, p)
     }
     c.restore()
+    // posebni učinki za najredkejše
+    if (e.rarity >= 4) {
+        p.pathEffect = null; p.color = RCOL[e.rarity]
+        if (e.rarity >= 5) { p.style = Paint.Style.STROKE; p.strokeWidth = r * .05f
+            for (k in 0..1) { val f = (t * .6f + k * .5f) % 1f; p.alpha = (200 * (1 - f)).toInt(); c.drawCircle(x, y, r * (1.15f + f * .4f), p) }
+            p.style = Paint.Style.FILL; p.alpha = 255 }
+        for (k in 0 until e.rarity - 1) {
+            val a = t * 1.4f + k * 6.283f / (e.rarity - 1); val s = r * .045f
+            val px = x + cos(a) * r * 1.35f; val py = y + sin(a) * r * 1.2f
+            c.drawRect(px - s, py - s, px + s, py + s, p)
+        }
+    }
 }
 
 private fun marble(c: Canvas, clip: Path, n: Int, r: Float, t: Float) {

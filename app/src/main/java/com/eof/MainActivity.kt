@@ -48,7 +48,7 @@ class MainActivity : Activity(), SensorEventListener {
         override fun run() {
             if (code.isNotEmpty()) {
                 money += 1500.0 / 3600; coins.text = "◆ ${money.toLong()}"
-                if (++secs % 60 == 0) refresh()
+                if (++secs % 180 == 0) refresh()
             }
             root.postDelayed(this, 1000)
         }
@@ -124,7 +124,7 @@ class MainActivity : Activity(), SensorEventListener {
         setContentView(root)
     }
 
-    override fun onResume() { super.onResume(); wake(); root.removeCallbacks(tick); root.postDelayed(tick, 1000)
+    override fun onResume() { super.onResume(); root.postDelayed({ if (code.isNotEmpty()) refresh() }, 8000); wake(); root.removeCallbacks(tick); root.postDelayed(tick, 1000)
         sensors.registerListener(this, sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), SensorManager.SENSOR_DELAY_GAME)
         if (code.isEmpty()) login() else refresh() }
     @Deprecated("") override fun onBackPressed() { if (scroll.visibility == View.VISIBLE && code.isNotEmpty()) close() else finish() }
@@ -163,7 +163,14 @@ class MainActivity : Activity(), SensorEventListener {
         val rc = field("Koda za pozabljeno geslo")
         val pass = field(if (mode == 2) "Novo geslo" else "Geslo", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         add(langButton()); add(name); if (mode == 2) add(rc); add(pass)
+        val year = field("Birth year", InputType.TYPE_CLASS_NUMBER)
+        val agree = CheckBox(this).apply { text = "I am 16+ and accept the Terms"; typeface = font; textSize = 8f; setTextColor(Color.WHITE) }
+        if (mode == 0) { add(year); add(agree); add(button("Terms & Privacy") { terms { login(0) } }) }
         add(button(listOf("Registracija", "Prijava", "Spremeni geslo")[mode]) {
+            val born = year.text.toString().toIntOrNull() ?: 0
+            val now = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+            // strogo: letošnji rojstni dan morda še ni bil
+            if (mode == 0 && (born < 1900 || now - born < 17 || !agree.isChecked)) { toast("16+ and Terms required"); return@button }
             rpc("auth", "p_mode" to mode, "p_name" to name.text.toString(), "p_pass" to pass.text.toString(), "p_rec" to rc.text.toString()) {
                 val o = JSONObject(it)
                 if (o.has("error")) toast(o.getString("error")) else {
@@ -229,6 +236,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun chests() {
         screen("CESTE")
+        add(button("Buy coins", 0xFF00C060.toInt()) { shop() })
         val row = LinearLayout(this)
         listOf("Common\n◆ 1000", "Solid\n◆ 25000", "Epic\n◆ 100000").forEachIndexed { i, n ->
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -240,6 +248,23 @@ class MainActivity : Activity(), SensorEventListener {
             row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(12, 0, 12, 0) })
         }
         add(row)
+        add(label("Common: 75% C, 20% U, 4.5% R, 0.4% E\nSolid: 45% R, 35% E, 15% L, 4% M, 0.9% U\nEpic: 40% E, 30% L, 20% M, 9% U\nPattern: 0.1% / 0.1% / 1%", 8, 0xFF8888AA.toInt()))
+    }
+
+    private fun shop() {
+        screen("SHOP")
+        val ok = CheckBox(this).apply { text = "I am 18+ or have a parent's permission. I want the coins now and give up the 14-day withdrawal right. I do not live in Belgium or the Netherlands."
+            typeface = font; textSize = 7f; setTextColor(Color.WHITE) }
+        add(ok)
+        listOf("25 000 = 1 USD" to BuildConfig.LINK1, "100 000 = 3 USD" to BuildConfig.LINK3, "2 000 000 = 10 USD" to BuildConfig.LINK10).forEach { (name, link) ->
+            add(button(name) {
+                if (!ok.isChecked) toast("Please confirm first")
+                else if (link.isEmpty()) toast("Shop is not set up yet")
+                else rpc("pay_ref") { id ->
+                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("$link?client_reference_id=${id.trim().trim('"')}")))
+                }
+            })
+        }
     }
 
     private fun library() {
@@ -297,6 +322,11 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun langButton() = button("Language: ${LANGS[lang]}") { prefs.edit().putInt("lang", (lang + 1) % LANGS.size).apply(); recreate() }
 
+    private fun terms(back: () -> Unit) {
+        screen("TERMS", false); add(button("< Nazaj") { back() })
+        add(label(assets.open("terms.txt").bufferedReader().readText(), 8))
+    }
+
     private fun settings() {
         screen("OPCIJE")
         add(langButton())
@@ -306,6 +336,13 @@ class MainActivity : Activity(), SensorEventListener {
         add(button("Kopiraj kodo") {
             (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("koda", rec)); toast("Kopirano") })
         add(button("Odjava", 0xFFFF3355.toInt()) { code = ""; hash = ""; items = listOf(); prefs.edit().remove("code").apply(); coins.text = ""; view.eye = Eye(); login() })
+        add(button("Terms & Privacy") { terms { settings() } })
+        add(button("Delete account", 0xFFFF3355.toInt()) {
+            screen("DELETE?")
+            add(button("Yes, delete forever", 0xFFFF3355.toInt()) {
+                rpc("delete_account") { code = ""; hash = ""; items = listOf(); prefs.edit().remove("code").apply(); coins.text = ""; view.eye = Eye(); login() } })
+            add(button("< Nazaj") { settings() })
+        })
         add(label("Pisava: Press Start 2P (OFL)", 7, 0xFF8888AA.toInt()))
     }
 }
