@@ -40,6 +40,27 @@ class MainActivity : Activity(), SensorEventListener {
     private val themeNames = listOf("Vijolična", "Rdeča", "Turkizna", "Zelena", "Oranžna", "Roza", "Bela")
     private val accent get() = themes[prefs.getInt("ui", 0)]
     private val idleNames = listOf("Skrij vse", "Pusti denar", "Vedno vidno")
+    private val lang get() = prefs.getInt("lang", 0)
+    private fun t(s: String) = tr(s, lang)
+    private var money = 0.0
+    private var secs = 0
+    private val tick = object : Runnable {
+        override fun run() {
+            if (code.isNotEmpty()) {
+                money += 1500.0 / 3600; coins.text = "◆ ${money.toLong()}"
+                if (++secs % 60 == 0) refresh()
+            }
+            root.postDelayed(this, 1000)
+        }
+    }
+    override fun onWindowFocusChanged(has: Boolean) {
+        super.onWindowFocusChanged(has)
+        @Suppress("DEPRECATION")
+        if (has) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        if (has && android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = 1 }
+    }
     private val hide = Runnable { fade(false) }
     private val sensors by lazy { getSystemService(SENSOR_SERVICE) as SensorManager }
 
@@ -66,7 +87,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (x * x + y * y + z * z > 400) view.shake()
     }
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
-    override fun onPause() { super.onPause(); sensors.unregisterListener(this); root.removeCallbacks(hide) }
+    override fun onPause() { super.onPause(); sensors.unregisterListener(this); root.removeCallbacks(hide); root.removeCallbacks(tick) }
 
     private lateinit var view: EyeView
     private lateinit var root: FrameLayout
@@ -103,13 +124,13 @@ class MainActivity : Activity(), SensorEventListener {
         setContentView(root)
     }
 
-    override fun onResume() { super.onResume(); wake()
+    override fun onResume() { super.onResume(); wake(); root.removeCallbacks(tick); root.postDelayed(tick, 1000)
         sensors.registerListener(this, sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), SensorManager.SENSOR_DELAY_GAME)
         if (code.isEmpty()) login() else refresh() }
     @Deprecated("") override fun onBackPressed() { if (scroll.visibility == View.VISIBLE && code.isNotEmpty()) close() else finish() }
 
     private fun label(s: String, size: Int, color: Int = Color.WHITE) = TextView(this).apply {
-        text = s; typeface = font; textSize = size.toFloat(); setTextColor(color); setLineSpacing(10f, 1f) }
+        text = t(s); typeface = font; textSize = size.toFloat(); setTextColor(color); setLineSpacing(10f, 1f) }
 
     private fun button(s: String, edge: Int = accent, f: () -> Unit) = label(s, 9).apply {
         gravity = Gravity.CENTER; background = PixelBox(0xFF17172B.toInt(), edge); setPadding(20, 36, 20, 36)
@@ -131,7 +152,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun close() { scroll.visibility = View.GONE }
 
     private fun field(hint: String, type: Int = InputType.TYPE_CLASS_TEXT) = EditText(this).apply {
-        this.hint = hint; imeOptions = 0x10000000; inputType = type; typeface = font; textSize = 10f; setTextColor(Color.WHITE)
+        this.hint = t(hint); imeOptions = 0x10000000; inputType = type; typeface = font; textSize = 10f; setTextColor(Color.WHITE)
         setHintTextColor(0xFF8888AA.toInt()); background = PixelBox(0xFF101020.toInt(), 0xFF555577.toInt()); setPadding(32, 40, 32, 40)
     }
 
@@ -141,7 +162,7 @@ class MainActivity : Activity(), SensorEventListener {
         val name = field("Uporabniško ime")
         val rc = field("Koda za pozabljeno geslo")
         val pass = field(if (mode == 2) "Novo geslo" else "Geslo", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        add(name); if (mode == 2) add(rc); add(pass)
+        add(langButton()); add(name); if (mode == 2) add(rc); add(pass)
         add(button(listOf("Registracija", "Prijava", "Spremeni geslo")[mode]) {
             rpc("auth", "p_mode" to mode, "p_name" to name.text.toString(), "p_pass" to pass.text.toString(), "p_rec" to rc.text.toString()) {
                 val o = JSONObject(it)
@@ -154,7 +175,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (mode != 2) add(button("Pozabljeno geslo") { login(2) })
     }
 
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+    private fun toast(s: String) = Toast.makeText(this, t(s), Toast.LENGTH_LONG).show()
 
     private fun rpc(fn: String, vararg args: Pair<String, Any>, done: (String) -> Unit) {
         val json = JSONObject()
@@ -188,7 +209,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun refresh(then: () -> Unit = {}) = rpc("state", "p_h" to hash) {
         val o = JSONObject(it)
-        coins.text = "◆ ${o.getLong("c")}"; rec = o.getString("r"); hash = o.getString("h"); equipped = o.optLong("e")
+        money = o.getLong("c").toDouble(); coins.text = "◆ ${money.toLong()}"; rec = o.getString("r"); hash = o.getString("h"); equipped = o.optLong("e")
         if (!o.isNull("i")) items = list(o.getJSONArray("i"))
         items.find { e -> e.id == equipped }?.let { e -> view.eye = e }
         then()
@@ -199,9 +220,9 @@ class MainActivity : Activity(), SensorEventListener {
             gravity = Gravity.CENTER_VERTICAL; setOnClickListener { f() } }
         row.addView(EyeView(this, e), LinearLayout.LayoutParams(150, 150))
         val left = e.ends - System.currentTimeMillis() / 1000
-        val info = "${RARITY[e.rarity]} #${e.color + 1}" + (if (e.id == equipped) "\nOPREMLJENO" else "") +
+        val info = "${RARITY[e.rarity]} #${e.color + 1}" + (if (e.id == equipped) "\n" + t("OPREMLJENO") else "") +
             (if (e.ends > 0) "\n◆ ${e.price}\n${maxOf(0, left / 3600)}h ${maxOf(0, left / 60 % 60)}min" else "") +
-            (if (e.ends > 0 && e.who.isNotEmpty()) "\nVodi: ${e.who}" else "")
+            (if (e.ends > 0 && e.who.isNotEmpty()) "\n${t("Vodi")}: ${e.who}" else "")
         row.addView(label(info, 9).apply { setPadding(28, 0, 0, 0) })
         add(row)
     }
@@ -209,7 +230,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun chests() {
         screen("CESTE")
         val row = LinearLayout(this)
-        listOf("Common\n◆ 1000", "Solidna\n◆ 25000", "Epic\n◆ 100000").forEachIndexed { i, n ->
+        listOf("Common\n◆ 1000", "Solid\n◆ 25000", "Epic\n◆ 100000").forEachIndexed { i, n ->
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             val open = { rpc("open_chest", "p_tier" to i) { close(); view.openChest(eye(JSONArray(it)), i); refresh() } }
             col.addView(object : View(this) {
@@ -222,7 +243,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun library() {
-        screen("ZBIRKA ${items.size}")
+        screen("${t("ZBIRKA")} ${items.size}")
         items.take(100).forEach { e -> card(e) { detail(e) } }
         if (items.isEmpty()) add(label("Odpri prvo cesto", 10))
     }
@@ -233,11 +254,11 @@ class MainActivity : Activity(), SensorEventListener {
         if (e.ends > 0) { card(e) {}; return }
         add(button("Opremi") { rpc("equip", "p_item" to e.id) { refresh { close() } } })
         val price = field("Začetna cena", InputType.TYPE_CLASS_NUMBER)
-        val time = label("Trajanje: 1 h", 10)
+        val time = label("${t("Trajanje")}: 1 h", 10)
         var hours = 1
         val slider = SeekBar(this).apply { this.max = 24
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar, v: Int, u: Boolean) { hours = v + 1; time.text = "Trajanje: $hours h" }
+                override fun onProgressChanged(s: SeekBar, v: Int, u: Boolean) { hours = v + 1; time.text = "${t("Trajanje")}: $hours h" }
                 override fun onStartTrackingTouch(s: SeekBar) {}
                 override fun onStopTrackingTouch(s: SeekBar) {}
             }) }
@@ -249,15 +270,15 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun auction() {
         screen("AVKCIJA")
-        add(button("Redkost: ${if (rar < 0) "vse" else RARITY[rar]}") { rar = if (rar == 7) -1 else rar + 1; auction() })
-        add(button("Barva: ${if (col < 0) "vse" else colors[col]}") { col = if (col == 5) -1 else col + 1; auction() })
+        add(button("${t("Redkost")}: ${if (rar < 0) t("vse") else RARITY[rar]}") { rar = if (rar == 7) -1 else rar + 1; auction() })
+        add(button("${t("Barva")}: ${t(if (col < 0) "vse" else colors[col])}") { col = if (col == 5) -1 else col + 1; auction() })
         val price = field("Najvišja cena", InputType.TYPE_CLASS_NUMBER).apply { if (max > 0) setText("$max") }
         add(price)
         add(button("IŠČI", 0xFFFFAA00.toInt()) {
             max = price.text.toString().toLongOrNull() ?: 0L
             rpc("market", "p_rar" to rar, "p_col" to col, "p_max" to max) {
                 val found = list(JSONArray(it))
-                screen("PONUDBE ${found.size}"); add(button("Filtri") { auction() })
+                screen("${t("PONUDBE")} ${found.size}"); add(button("Filtri") { auction() })
                 found.forEach { e -> card(e) { offer(e) } }
             }
         })
@@ -274,11 +295,14 @@ class MainActivity : Activity(), SensorEventListener {
         })
     }
 
+    private fun langButton() = button("Language: ${LANGS[lang]}") { prefs.edit().putInt("lang", (lang + 1) % LANGS.size).apply(); recreate() }
+
     private fun settings() {
         screen("OPCIJE")
-        add(button("Barva: ${themeNames[prefs.getInt("ui", 0)]}") { prefs.edit().putInt("ui", (prefs.getInt("ui", 0) + 1) % themes.size).apply(); recreate() })
-        add(button("Mirovanje: ${idleNames[prefs.getInt("idle", 0)]}") { prefs.edit().putInt("idle", (prefs.getInt("idle", 0) + 1) % 3).apply(); settings() })
-        add(label("Koda za pozabljeno geslo:\n\n$rec", 10))
+        add(langButton())
+        add(button("${t("Barva")}: ${t(themeNames[prefs.getInt("ui", 0)])}") { prefs.edit().putInt("ui", (prefs.getInt("ui", 0) + 1) % themes.size).apply(); recreate() })
+        add(button("${t("Mirovanje")}: ${t(idleNames[prefs.getInt("idle", 0)])}") { prefs.edit().putInt("idle", (prefs.getInt("idle", 0) + 1) % 3).apply(); settings() })
+        add(label("${t("Koda za pozabljeno geslo")}:\n\n$rec", 10))
         add(button("Kopiraj kodo") {
             (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("koda", rec)); toast("Kopirano") })
         add(button("Odjava", 0xFFFF3355.toInt()) { code = ""; hash = ""; items = listOf(); prefs.edit().remove("code").apply(); coins.text = ""; view.eye = Eye(); login() })

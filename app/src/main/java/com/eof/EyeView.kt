@@ -150,7 +150,6 @@ class EyeView(c: Context, private val icon: Eye? = null) : View(c) {
             drawEye(c, e, x, y, r, gx.coerceIn(-1.3f, 1.3f) * r * .2f, gy.coerceIn(-1.3f, 1.3f) * r * .2f, open, time)
             c.restore()
         }
-        if (pain) say(c, "AU!", Color.RED)
         postInvalidateOnAnimation()
     }
 }
